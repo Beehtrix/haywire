@@ -11,6 +11,7 @@ redraws the node, so its card and the panels showing it draw the menu again.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -55,6 +56,12 @@ class AudioDeviceBadge:
         self._unwatch: Callable[[], None] | None = None
         self._menu: dict[str, str] | None = None
         """The Device menu the node's views were last drawn with; ``None`` before the first badge."""
+        self._refreshing = threading.Lock()
+        """Guards ``_drawing`` and ``_pending`` only; never held while reading the devices or drawing."""
+        self._drawing = False
+        """A thread is drawing the badge; another refresh leaves it to that thread (``_pending``)."""
+        self._pending = False
+        """A refresh came since the drawing thread last read the devices: it draws once more."""
 
     def start(self) -> None:
         """Follow the device's health from now on, and draw the first badge on the event loop.
@@ -82,15 +89,42 @@ class AudioDeviceBadge:
             state.note_use(self, None, self._kind)
 
     def refresh(self) -> None:
-        """Set the node's device badge from its device's health now; does nothing without a wrapper.
+        """Set the node's device badge from its device's health; does nothing without a wrapper.
 
         Redraws the node when its badge stays but its Device menu reads differently (a device
         added, or one that now delivers other channels), so its views never show an older menu.
+
+        Called on the watch thread and the event loop, one thread draws at a time: a refresh
+        while another thread draws returns at once, and that thread draws again after its draw.
+        So a draw that read the devices before a change never lands after one that read them
+        since (a second redraw, or an older badge), and no lock is held while drawing: the draw
+        marks the graph dirty, which takes the graph's validation lock, and a validation batch
+        holds that lock while it calls ``refresh`` (``on_assembly``).
         """
         wrapper = getattr(self._node, "wrapper", None)
         state = self._get_state()
         if wrapper is None or state is None:
             return
+        with self._refreshing:
+            self._pending = True
+            if self._drawing:
+                return
+            self._drawing = True
+        try:
+            while True:
+                with self._refreshing:
+                    if not self._pending:
+                        self._drawing = False
+                        return
+                    self._pending = False
+                self._draw(wrapper, state)
+        except BaseException:
+            with self._refreshing:
+                self._drawing = False
+            raise
+
+    def _draw(self, wrapper: Any, state: AudioDevicesState) -> None:
+        """Set the badge from the devices as they read now; redraw the node if only its menu changed."""
         try:
             name = self._device()
             state.note_use(self, name, self._kind)
