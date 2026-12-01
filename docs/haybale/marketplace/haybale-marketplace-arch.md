@@ -284,8 +284,8 @@ editors: they live in `editors/_*_flow/` subpackages and are driven by the
 editors above. One component of a library is shown by `haybale-studio`'s
 `ComponentDocsEditor` (`CONTEXT`), not by this plugin. Every change to the
 catalogue (an install, an enable, a refresh, an added source, a removed stale
-row, an identity edit) publishes `LibraryCatalogChanged`, which redraws both
-editors in every session. The full editor/state inventory is in
+row, an identity edit) publishes `LibraryCatalogChanged`: the Library Browser re-renders its rows in place (keeping the scroll position) and the Overview Editor redraws,
+in every session. The full editor/state inventory is in
 [marketplace-canon §What it ships](marketplace-canon.md#3-what-the-plugin-ships).
 
 `LibraryManager` (the orchestrator class in `barn/haybale-marketplace/haybale_marketplace/library_manager.py`) owns the install / uninstall / enable / disable / edit-identity verbs. It is a plain class — *not* an `AppState`. It is published to the other editors through a thin `LibraryManagerState(AppState)` holder (composition, not inheritance — see [ADR-0001 §Why composition](../../adr/0001-haybale-marketplace-carveout.md)), so consumers reach it via `ctx.app_data[LibraryManagerState].manager.X`. The state resolves the registry and workspace root from the ambient DI context in `on_enable()`.
@@ -305,6 +305,14 @@ The Browser groups libraries into four sections, computed at render time:
 
 Stale entries in AVAILABLE render with a red dot + "(stale)" suffix + last-seen tooltip. If the package isn't installed, a trash icon allows removing it from the project cache.
 
+Each row carries icon buttons for the verbs its group allows, the same calls the
+Library Overview Editor's header makes: ENABLED rows Disable and Uninstall, DISABLED rows
+Enable and Uninstall, AVAILABLE rows Install, REQUIRED rows none. An update arrow is itself
+the Update button. Both editors take the rules from `library_verbs()` in
+`haybale_marketplace/library_actions.py`; a row hides a blocked verb, the header shows it
+locked with the reason. A row button does not select its row, and a verb changes the
+selected library only when it acted on that library.
+
 The Library Browser also shows a **provenance label** on each AVAILABLE row, derived from the `via` cache field:
 
 - **Direct `[[stalls]]` subscription**: "from `{stall-host}`" (e.g. "from github.com/alice").
@@ -312,7 +320,7 @@ The Library Browser also shows a **provenance label** on each AVAILABLE row, der
 
 ## 5. The install / uninstall pipeline
 
-Selecting an Available entry in the Library Browser opens its overview; the user clicks Install in the Library Overview Editor.
+Selecting an Available entry in the Library Browser opens its overview; the user clicks Install there, or on the row itself.
 
 ```text
 User clicks Install in the Library Overview Editor
